@@ -1,5 +1,5 @@
 """
-Лабораторная работа №3: кластеризация и понижение размерности (50+ признаков).
+Лабораторная работа №3 (задание №4): кластеризация и понижение размерности (50+ признаков).
 1) Датасет с 50+ признаками (sklearn load_digits: 1797 x 64)
 2) Кластеризация ДО (K-means и GMM) + сохранение результатов
 3) Понижение размерности: PCA, t-SNE и автоэнкодер (PyTorch)
@@ -36,11 +36,12 @@ from sklearn.mixture import GaussianMixture
 from sklearn.preprocessing import StandardScaler
 
 
-# Фиксируем все генераторы случайных чисел
+# Фиксируем все генераторы случайных чисел и ограничиваем потоки PyTorch
 SEED = 42
 random.seed(SEED)
 np.random.seed(SEED)
 torch.manual_seed(SEED)
+torch.set_num_threads(4)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(BASE_DIR, "outputs", "lab3")
@@ -48,23 +49,27 @@ os.makedirs(OUT_DIR, exist_ok=True)
 
 
 class Autoencoder(nn.Module):
-    """Простой полносвязный автоэнкодер на PyTorch: 64 -> 32 -> 16 -> 10 -> 16 -> 32 -> 64."""
+    """Симметричный автоэнкодер на PyTorch: 64 -> 128 -> 48 -> 10 -> 48 -> 128 -> 64."""
 
     def __init__(self, input_dim=64, latent_dim=10):
         super().__init__()
         self.encoder = nn.Sequential(
-            nn.Linear(input_dim, 32),
-            nn.ReLU(),
-            nn.Linear(32, 16),
-            nn.ReLU(),
-            nn.Linear(16, latent_dim),
+            nn.Linear(input_dim, 128),
+            nn.LayerNorm(128),
+            nn.LeakyReLU(0.1),
+            nn.Linear(128, 48),
+            nn.LayerNorm(48),
+            nn.LeakyReLU(0.1),
+            nn.Linear(48, latent_dim),
         )
         self.decoder = nn.Sequential(
-            nn.Linear(latent_dim, 16),
-            nn.ReLU(),
-            nn.Linear(16, 32),
-            nn.ReLU(),
-            nn.Linear(32, input_dim),
+            nn.Linear(latent_dim, 48),
+            nn.LayerNorm(48),
+            nn.LeakyReLU(0.1),
+            nn.Linear(48, 128),
+            nn.LayerNorm(128),
+            nn.LeakyReLU(0.1),
+            nn.Linear(128, input_dim),
         )
 
     def encode(self, x):
@@ -78,17 +83,12 @@ class Autoencoder(nn.Module):
 
 def eval_clustering(X_repr, labels_pred, y_true):
     """Считает внутренние и внешние метрики качества кластеризации."""
-    sil = silhouette_score(X_repr, labels_pred)
-    db = davies_bouldin_score(X_repr, labels_pred)
-    ch = calinski_harabasz_score(X_repr, labels_pred)
-    ari = adjusted_rand_score(y_true, labels_pred)
-    nmi = normalized_mutual_info_score(y_true, labels_pred)
     return {
-        "Silhouette": sil,
-        "Davies-Bouldin": db,
-        "Calinski-Harabasz": ch,
-        "ARI": ari,
-        "NMI": nmi,
+        "Silhouette": silhouette_score(X_repr, labels_pred),
+        "Davies-Bouldin": davies_bouldin_score(X_repr, labels_pred),
+        "Calinski-Harabasz": calinski_harabasz_score(X_repr, labels_pred),
+        "ARI": adjusted_rand_score(y_true, labels_pred),
+        "NMI": normalized_mutual_info_score(y_true, labels_pred),
     }
 
 
@@ -119,7 +119,7 @@ def run_kmeans_and_gmm(X_repr, y_true, repr_name, dim, n_clusters=10):
 
 def main():
     print("=" * 74)
-    print("ЛАБОРАТОРНАЯ РАБОТА №3: КЛАСТЕРИЗАЦИЯ И ПОНИЖЕНИЕ РАЗМЕРНОСТИ")
+    print("ЛАБОРАТОРНАЯ РАБОТА №3 (ЗАДАНИЕ №4): КЛАСТЕРИЗАЦИЯ И ПОНИЖЕНИЕ РАЗМЕРНОСТИ")
     print("=" * 74)
 
     # ------------------------------------------------------------------
@@ -131,18 +131,45 @@ def main():
     assert X_raw.shape[1] >= 50, "Требуется датасет с 50+ признаками!"
 
     print("\n--- 1. Датасет и масштабирование ---")
-    print(f"Датасет: sklearn load_digits (оффлайн)")
+    print("Датасет: sklearn load_digits (оффлайн)")
     print(f"Объектов: {X_raw.shape[0]}, признаков: {X_raw.shape[1]} (>= 50), классов: {len(np.unique(y_true))}")
 
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X_raw)
 
     # Проверка выбора числа кластеров (метод локтя и силуэта)
+    k_values = [4, 6, 8, 10, 12, 14, 16]
+    inertias = []
+    silhouettes = []
     print("\nПроверка числа кластеров k (метод локтя и Silhouette на исходных 64 признаках):")
-    for k in [6, 8, 10, 12, 14]:
+    for k in k_values:
         km_tmp = KMeans(n_clusters=k, n_init=10, random_state=SEED).fit(X_scaled)
         sil_tmp = silhouette_score(X_scaled, km_tmp.labels_)
+        inertias.append(km_tmp.inertia_)
+        silhouettes.append(sil_tmp)
         print(f"  k = {k:2d} | Inertia = {km_tmp.inertia_:9.1f} | Silhouette = {sil_tmp:.4f}")
+
+    # График метода локтя и Silhouette
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.3))
+    axes[0].plot(k_values, inertias, marker="o", lw=2, color="tab:blue")
+    axes[0].axvline(10, color="r", linestyle="--", label="k = 10 (число цифр)")
+    axes[0].set_xlabel("Число кластеров k")
+    axes[0].set_ylabel("Inertia (SSE)")
+    axes[0].set_title("Метод локтя (Raw 64D)")
+    axes[0].legend()
+    axes[0].grid(alpha=0.3)
+
+    axes[1].plot(k_values, silhouettes, marker="s", lw=2, color="tab:green")
+    axes[1].axvline(10, color="r", linestyle="--", label="k = 10 (число цифр)")
+    axes[1].set_xlabel("Число кластеров k")
+    axes[1].set_ylabel("Silhouette Score")
+    axes[1].set_title("Индекс силуэта в зависимости от k")
+    axes[1].legend()
+    axes[1].grid(alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(OUT_DIR, "elbow_silhouette.png"), dpi=150)
+    plt.close()
 
     n_clusters = 10
     clusters_df = pd.DataFrame({"true_digit": y_true})
@@ -174,7 +201,10 @@ def main():
     pca_full = PCA(random_state=SEED).fit(X_scaled)
     cum_var = np.cumsum(pca_full.explained_variance_ratio_)
     n_90 = int(np.searchsorted(cum_var, 0.90) + 1)
-    print(f"PCA: 10 компонент объясняют {cum_var[9]:.2%} дисперсии, 90% дисперсии -> {n_90} компонент")
+    print(
+        f"PCA: 2 компоненты -> {cum_var[1]:.2%}, 10 компонент -> {cum_var[9]:.2%} дисперсии, "
+        f"90% дисперсии -> {n_90} компонент"
+    )
 
     Z_pca10 = PCA(n_components=10, random_state=SEED).fit_transform(X_scaled)
     Z_pca2 = PCA(n_components=2, random_state=SEED).fit_transform(X_scaled)
@@ -190,8 +220,8 @@ def main():
     )
     Z_tsne2 = tsne.fit_transform(X_scaled)
 
-    # 3c) Автоэнкодер на PyTorch (64 -> 32 -> 16 -> 10)
-    print("Обучение автоэнкодера PyTorch (64 -> 32 -> 16 -> 10)...")
+    # 3c) Автоэнкодер на PyTorch (64 -> 128 -> 48 -> 10 -> 48 -> 128 -> 64)
+    print("Обучение автоэнкодера PyTorch (64 -> 128 -> 48 -> 10 -> 48 -> 128 -> 64)...")
     device = torch.device("cpu")
     X_tensor = torch.tensor(X_scaled, dtype=torch.float32)
     dataset = TensorDataset(X_tensor)
@@ -200,10 +230,11 @@ def main():
 
     ae_model = Autoencoder(input_dim=X_scaled.shape[1], latent_dim=10).to(device)
     criterion = nn.MSELoss()
-    optimizer = torch.optim.Adam(ae_model.parameters(), lr=1e-3)
+    epochs = 150
+    optimizer = torch.optim.AdamW(ae_model.parameters(), lr=2e-3, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
     ae_losses = []
-    epochs = 120
     for epoch in range(1, epochs + 1):
         ae_model.train()
         total_loss = 0.0
@@ -215,10 +246,11 @@ def main():
             loss.backward()
             optimizer.step()
             total_loss += loss.item() * batch_x.size(0)
+        scheduler.step()
 
         epoch_loss = total_loss / len(dataset)
         ae_losses.append(epoch_loss)
-        if epoch == 1 or epoch % 20 == 0:
+        if epoch == 1 or epoch % 25 == 0:
             print(f"  Эпоха {epoch:3d}/{epochs} | Reconstruction MSE = {epoch_loss:.4f}")
 
     ae_model.eval()
@@ -255,7 +287,6 @@ def main():
     # ------------------------------------------------------------------
     comp_df = pd.DataFrame(all_metrics)
 
-    # Считаем прирост ΔSilhouette и ΔARI относительно Raw (64D) для каждого алгоритма
     base_lookup = (
         comp_df[comp_df["Представление"] == "Raw (64D)"]
         .set_index("Алгоритм")[["Silhouette", "ARI"]]
@@ -287,7 +318,6 @@ def main():
     print("\n--- 5. Сравнение ДО / ПОСЛЕ понижения размерности ---")
     print(comp_df.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
 
-    # Краткие выводы по результатам
     best_ari_row = comp_df.loc[comp_df["ARI"].idxmax()]
     best_sil_row = comp_df.loc[comp_df["Silhouette"].idxmax()]
     print("\nВыводы:")
@@ -307,8 +337,8 @@ def main():
     # 1) Накопленная дисперсия PCA + кривая обучения автоэнкодера
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
     axes[0].plot(np.arange(1, len(cum_var) + 1), cum_var, marker="o", ms=3)
-    axes[0].axhline(0.90, color="r", linestyle="--", label="90% дисперсии")
-    axes[0].axvline(10, color="g", linestyle=":", label="10 компонент")
+    axes[0].axhline(0.90, color="r", linestyle="--", label=f"90% дисперсии ({n_90} комп.)")
+    axes[0].axvline(10, color="g", linestyle=":", label=f"10 компонент ({cum_var[9]:.1%})")
     axes[0].set_xlabel("Число компонент PCA")
     axes[0].set_ylabel("Накопленная объяснённая дисперсия")
     axes[0].set_title("PCA: объяснённая дисперсия")
@@ -318,36 +348,42 @@ def main():
     axes[1].plot(np.arange(1, epochs + 1), ae_losses, lw=2, color="tab:purple")
     axes[1].set_xlabel("Эпоха")
     axes[1].set_ylabel("MSE реконструкции")
-    axes[1].set_title("Автоэнкодер PyTorch: кривая обучения")
+    axes[1].set_title(f"Автоэнкодер PyTorch (итог MSE = {final_recon_mse:.4f})")
     axes[1].grid(alpha=0.3)
 
     plt.tight_layout()
     plt.savefig(os.path.join(OUT_DIR, "pca_and_ae_loss.png"), dpi=150)
     plt.close()
 
-    # 2) Визуализация 2D-проекций: истинные классы (верх) vs K-means кластеры (низ)
+    # 2) Визуализация 2D-проекций: 3x3 (истинные цифры / K-means / GMM)
     Z_ae_vis2 = PCA(n_components=2, random_state=SEED).fit_transform(Z_ae10)
     panels = [
-        ("PCA 2D", Z_pca2, clusters_df["pca2_kmeans"].values),
-        ("t-SNE 2D", Z_tsne2, clusters_df["tsne2_kmeans"].values),
-        ("AE 10D -> PCA 2D", Z_ae_vis2, clusters_df["ae10_kmeans"].values),
+        ("PCA 2D", Z_pca2, clusters_df["pca2_kmeans"].values, clusters_df["pca2_gmm"].values),
+        ("t-SNE 2D", Z_tsne2, clusters_df["tsne2_kmeans"].values, clusters_df["tsne2_gmm"].values),
+        ("AE 10D -> PCA 2D", Z_ae_vis2, clusters_df["ae10_kmeans"].values, clusters_df["ae10_gmm"].values),
     ]
 
-    fig, axes = plt.subplots(2, 3, figsize=(15, 9))
-    for col_idx, (title, Z2, km_lbls) in enumerate(panels):
+    fig, axes = plt.subplots(3, 3, figsize=(15, 13))
+    for col_idx, (title, Z2, km_lbls, gmm_lbls) in enumerate(panels):
         axes[0, col_idx].scatter(
-            Z2[:, 0], Z2[:, 1], c=y_true, cmap="tab10", s=12, alpha=0.8
+            Z2[:, 0], Z2[:, 1], c=y_true, cmap="tab10", s=11, alpha=0.82
         )
         axes[0, col_idx].set_title(f"{title}: истинные цифры")
         axes[0, col_idx].grid(alpha=0.2)
 
         axes[1, col_idx].scatter(
-            Z2[:, 0], Z2[:, 1], c=km_lbls, cmap="tab10", s=12, alpha=0.8
+            Z2[:, 0], Z2[:, 1], c=km_lbls, cmap="tab10", s=11, alpha=0.82
         )
         axes[1, col_idx].set_title(f"{title}: кластеры K-means")
         axes[1, col_idx].grid(alpha=0.2)
 
-    plt.suptitle("Проекции данных и кластеризация K-means", fontsize=13)
+        axes[2, col_idx].scatter(
+            Z2[:, 0], Z2[:, 1], c=gmm_lbls, cmap="tab10", s=11, alpha=0.82
+        )
+        axes[2, col_idx].set_title(f"{title}: кластеры GMM")
+        axes[2, col_idx].grid(alpha=0.2)
+
+    plt.suptitle("Проекции данных и кластеризация (истинные классы, K-means, GMM)", fontsize=13)
     plt.tight_layout()
     plt.savefig(os.path.join(OUT_DIR, "embeddings_2d.png"), dpi=150)
     plt.close()

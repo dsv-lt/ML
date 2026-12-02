@@ -1,0 +1,13 @@
+Dataset,Model,Accuracy,Precision_macro,Recall_macro,F1_macro,ROC_AUC,Fit_Time_s,Best_Params
+Таблица (Breast Cancer),Boosting (HistGB),0.9649,0.9672,0.9573,0.9619,0.9917,10.3065,"l2_regularization=0.0, learning_rate=0.05, max_iter=150, max_leaf_nodes=15"
+Таблица (Breast Cancer),SVM,0.9825,0.9812,0.9812,0.9812,0.9977,0.2530,"clf__C=10.0, clf__gamma=0.01, clf__kernel=rbf"
+Таблица (Breast Cancer),LogisticRegression,0.9737,0.9741,0.9692,0.9716,0.9957,0.1563,clf__C=0.1
+Таблица (Breast Cancer),NeuralNet (<=4 layers),0.9474,0.9383,0.9534,0.9445,0.9980,0.5879,"TabularMLP 3 Linear (30->64->32->2), best_epoch=41"
+Картинки (Digits 8x8),Boosting (HistGB),0.9611,0.9615,0.9608,0.9606,0.9986,80.6271,"l2_regularization=0.0, learning_rate=0.05, max_iter=250, max_leaf_nodes=31"
+Картинки (Digits 8x8),SVM,0.9750,0.9760,0.9748,0.9748,0.9995,2.8538,"clf__C=1.0, clf__gamma=scale, clf__kernel=rbf"
+Картинки (Digits 8x8),LogisticRegression,0.9722,0.9721,0.9719,0.9719,0.9991,0.2831,clf__C=1.0
+Картинки (Digits 8x8),NeuralNet (<=4 layers),0.9806,0.9809,0.9802,0.9802,0.9999,1.1401,"DigitsCNN 2 Conv2d + 2 Linear (4 слоя), best_epoch=21"
+Текст (20 Newsgroups 4 кл.),Boosting (HistGB),0.9003,0.9004,0.9004,0.9004,0.9846,38.5579,"clf__learning_rate=0.05, clf__max_iter=250, clf__max_leaf_nodes=31"
+Текст (20 Newsgroups 4 кл.),SVM,0.9109,0.9115,0.9110,0.9110,0.9879,9.2438,clf__estimator__C=0.1
+Текст (20 Newsgroups 4 кл.),LogisticRegression,0.9149,0.9156,0.9148,0.9150,0.9877,12.5853,clf__C=1.0
+Текст (20 Newsgroups 4 кл.),NeuralNet (<=4 layers),0.9109,0.9116,0.9112,0.9109,0.9862,1.6586,"TextMLP 3 Linear (5000->128->64->4), best_epoch=2"
